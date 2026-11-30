@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { loadSettings, saveSettings, type Settings } from './lib/settings';
 import * as google from './lib/google';
 import type { Email, CalEvent, GTask } from './lib/google';
@@ -10,7 +10,12 @@ import { Buckets } from './components/plan/Buckets';
 import { Bridge } from './components/plan/Bridge';
 import { CalendarHome } from './components/plan/CalendarHome';
 import { Cursor } from './components/Cursor';
-import { useSync } from './lib/sync';
+import { IN_CLAUDE, useSync } from './lib/sync';
+import { DialogHost } from './components/Dialog';
+import { ClaudeChat } from './components/ClaudeChat';
+import { ClaudeSettings, useInstall } from './components/ClaudeSettings';
+import { useAppleCalendar } from './lib/applecal';
+import { usePlan } from './lib/plan';
 
 export type Page = 'today' | 'buckets' | 'chat' | 'inbox' | 'calendar' | 'settings';
 
@@ -41,7 +46,7 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
 
 const NAV: { section: string; items: { id: Page; label: string }[] }[] = [
   { section: 'Plan', items: [{ id: 'calendar', label: 'Calendar' }, { id: 'today', label: 'Today' }, { id: 'buckets', label: 'Buckets' }] },
-  { section: 'Assist', items: [{ id: 'chat', label: 'Chat' }, { id: 'inbox', label: 'Inbox' }] },
+  { section: 'Assist', items: IN_CLAUDE ? [{ id: 'chat', label: 'Ask Jarvis' }] : [{ id: 'chat', label: 'Chat' }, { id: 'inbox', label: 'Inbox' }] },
 ];
 
 export default function App() {
@@ -54,6 +59,10 @@ export default function App() {
   const [openBucket, setOpenBucket] = useState('');
   const cloud = useSync();
   const [bridge, setBridge] = useState<null | { text: string; mode: 'think' | 'claude' }>(null);
+  const plan = usePlan();
+  const apple = useAppleCalendar(!!plan.prefs.calendarUrl);
+  const events = useMemo(() => [...(data.events ?? []), ...apple.events], [data.events, apple.events]);
+  const installer = useInstall();
 
   const setSettings = (s: Settings) => {
     setSettingsState(s);
@@ -113,9 +122,17 @@ export default function App() {
           ))}
         </nav>
         <div className="rail-foot">
-          <button className="nav-item claude" onClick={() => setBridge({ text: '', mode: 'claude' })} data-tip="Sync with Claude">
+          {IN_CLAUDE && installer.state === 'available' && installer.install && (
+            <button className="nav-item" onClick={() => installer.install!()} data-tip="Install as an app">
+              <svg className="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 14.5v2h12v-2" />
+              </svg>
+              <span>Install as an app</span>
+            </button>
+          )}
+          <button className="nav-item claude" onClick={() => setBridge({ text: '', mode: IN_CLAUDE ? 'think' : 'claude' })} data-tip={IN_CLAUDE ? 'Plan with Claude' : 'Sync with Claude'}>
             <Icon name="claude" />
-            <span>Sync with Claude</span>
+            <span>{IN_CLAUDE ? 'Plan with Claude' : 'Sync with Claude'}</span>
           </button>
           <button className={`nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => setPage('settings')} data-tip="Settings">
             <Icon name="settings" />
@@ -126,7 +143,7 @@ export default function App() {
               <span className={`sync-dot s-${cloud.status}`} />
             </button>
           )}
-          <div className="google-status">
+          {!IN_CLAUDE && <div className="google-status">
             <span className={`dot ${signedIn ? 'on' : ''}`} />
             {signedIn ? (
               <>
@@ -143,7 +160,7 @@ export default function App() {
                 Connect Google
               </button>
             )}
-          </div>
+          </div>}
         </div>
       </aside>
 
@@ -168,11 +185,11 @@ export default function App() {
           />
         )}
         {page === 'buckets' && <Buckets settings={settings} openId={openBucket} onOpened={() => setOpenBucket('')} />}
-        {page === 'chat' && <Chat settings={settings} data={data} signedIn={signedIn} onConnect={connect} />}
+        {page === 'chat' && (IN_CLAUDE ? <ClaudeChat /> : <Chat settings={settings} data={data} signedIn={signedIn} onConnect={connect} />)}
         {page === 'inbox' && <Inbox emails={data.emails} signedIn={signedIn} onConnect={connect} />}
         {page === 'calendar' && (
           <CalendarHome
-            events={data.events ?? []}
+            events={events}
             onOpenBucket={(id) => {
               setOpenBucket(id);
               setPage('buckets');
@@ -181,7 +198,7 @@ export default function App() {
             onThink={() => setBridge({ text: '', mode: 'think' })}
           />
         )}
-        {page === 'settings' && <SettingsPage settings={settings} onChange={setSettings} />}
+        {page === 'settings' && (IN_CLAUDE ? <ClaudeSettings calError={apple.error} /> : <SettingsPage settings={settings} onChange={setSettings} />)}
       </main>
 
       <nav className="tabbar" aria-label="Main">
@@ -191,13 +208,14 @@ export default function App() {
             <span>{id === 'today' ? 'Today' : id[0].toUpperCase() + id.slice(1)}</span>
           </button>
         ))}
-        <button onClick={() => setBridge({ text: '', mode: 'claude' })}>
+        <button onClick={() => setBridge({ text: '', mode: IN_CLAUDE ? 'think' : 'claude' })}>
           <Icon name="claude" />
           <span>Claude</span>
         </button>
       </nav>
 
       <Cursor />
+      <DialogHost />
       {bridge && <Bridge settings={settings} initialText={bridge.text} initialMode={bridge.mode} onClose={() => setBridge(null)} />}
     </div>
   );

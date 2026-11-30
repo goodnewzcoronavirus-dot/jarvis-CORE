@@ -287,6 +287,7 @@ export function applyResolved(r: Resolved, skip: Set<string>) {
 
 // ---------- In-app run (Haiku / any cloud model) ----------
 export function canRunInApp(s: Settings): boolean {
+  if (import.meta.env.VITE_TARGET === 'artifact') return true;
   return (s.provider === 'anthropic' && !!s.anthropicKey) || (s.provider === 'openai' && !!s.openaiKey && !!s.openaiModel);
 }
 

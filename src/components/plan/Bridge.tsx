@@ -26,7 +26,8 @@ export function Bridge({
   onClose: () => void;
 }) {
   const inApp = canRunInApp(settings);
-  const [mode, setMode] = useState<Mode>(initialMode === 'think' && !inApp ? 'claude' : initialMode);
+  const IN_CLAUDE = import.meta.env.VITE_TARGET === 'artifact';
+  const [mode, setMode] = useState<Mode>(IN_CLAUDE ? 'think' : initialMode === 'think' && !inApp ? 'claude' : initialMode);
   const [request, setRequest] = useState(initialText);
   const [copied, setCopied] = useState(false);
   const [reply, setReply] = useState('');
@@ -101,6 +102,9 @@ export function Bridge({
     <div className="modal-scrim" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Plan with AI">
         <div className="modal-head">
+          {IN_CLAUDE ? (
+            <h2 className="modal-title">Plan with Claude</h2>
+          ) : (
           <div className="seg">
             <button className={mode === 'think' ? 'on' : ''} onClick={() => setMode('think')}>
               Jarvis · Haiku
@@ -109,6 +113,7 @@ export function Bridge({
               Claude chat
             </button>
           </div>
+          )}
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
           </button>
@@ -146,7 +151,7 @@ export function Bridge({
                     <button className="btn" onClick={think} disabled={running}>
                       {running ? 'Thinking…' : 'Plan it'}
                     </button>
-                    <span className="muted mono">{settings.provider === 'anthropic' ? settings.anthropicModel : settings.openaiModel}</span>
+                    <span className="muted mono">{IN_CLAUDE ? 'on your Claude plan' : settings.provider === 'anthropic' ? settings.anthropicModel : settings.openaiModel}</span>
                   </div>
                 )}
               </>

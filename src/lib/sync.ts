@@ -16,9 +16,10 @@ interface Config {
 }
 
 const CFG_KEY = 'jarvis-cloud';
-const POLL_MS = 8000;
+const POLL_MS = import.meta.env.VITE_TARGET === 'artifact' ? 15000 : 8000;
 
-let cfg: Config | null = loadCfg();
+const ARTIFACT_CFG: Config = { url: 'claude-connector', token: 'connector' };
+let cfg: Config | null = import.meta.env.VITE_TARGET === 'artifact' ? ARTIFACT_CFG : loadCfg();
 let synced: PlanData | null = null; // last plan we know the server has
 let version = -1;
 let status: SyncStatus = cfg ? 'syncing' : 'off';
@@ -76,6 +77,58 @@ interface Snap {
   plan: PlanData;
 }
 
+// ---------- transports ----------
+// Web app: HTTPS to Jarvis Cloud. Artifact (inside Claude): the Jarvis connector,
+// because the artifact sandbox can't reach other hosts directly.
+export const IN_CLAUDE = import.meta.env.VITE_TARGET === 'artifact';
+const CONNECTOR = 'Jarvis';
+
+type Mcp = {
+  callTool: (server: string, tool: string, input?: unknown, opts?: unknown) => Promise<{ payload?: unknown }>;
+};
+let mcpP: Promise<Mcp | null> | null = null;
+export function getMcp(): Promise<Mcp | null> {
+  const w = window as unknown as { claude?: { use: (n: string) => Promise<unknown> } };
+  if (!mcpP) mcpP = w.claude?.use ? (w.claude.use('mcp') as Promise<Mcp | null>).catch(() => null) : Promise.resolve(null);
+  return mcpP;
+}
+
+export function mcpMessage(e: unknown): string {
+  const err = e as { code?: string; message?: string };
+  switch (err?.code) {
+    case 'server_not_connected':
+      return 'Add the Jarvis connector in claude.ai Settings > Connectors.';
+    case 'needs_reauth':
+      return 'Reconnect Jarvis in claude.ai Settings > Connectors.';
+    case 'not_in_manifest':
+    case 'approval_required':
+      return 'Jarvis needs your OK to use the connector. Click Retry.';
+    case 'server_unavailable':
+      return 'Jarvis Cloud is not answering right now.';
+    case 'tool_error':
+      return err.message || 'Jarvis reported an error.';
+    default:
+      return err?.message || 'Could not reach Jarvis.';
+  }
+}
+
+export async function tool<T>(name: string, input: unknown = {}): Promise<T> {
+  const m = await getMcp();
+  if (!m) throw new Error('Open Jarvis inside Claude to sync.');
+  try {
+    const r = await m.callTool(CONNECTOR, name, input, { cache: false });
+    return r.payload as T;
+  } catch (e) {
+    throw new Error(mcpMessage(e));
+  }
+}
+
+const remote = {
+  plan: (c: Config | null = cfg) => (IN_CLAUDE ? tool<Snap>('app_get_plan') : call<Snap>('/api/plan', undefined, c)),
+  version: () => (IN_CLAUDE ? tool<{ version: number }>('app_get_version') : call<{ version: number }>('/api/version')),
+  sync: (changes: unknown) => (IN_CLAUDE ? tool<Snap>('app_sync', { changes }) : call<Snap>('/api/sync', { method: 'POST', body: JSON.stringify({ changes }) })),
+};
+
 // Take the server's plan, replaying any local edits it hasn't seen yet on top.
 function accept(s: Snap) {
   const remote = migrate(s.plan);
@@ -93,12 +146,27 @@ function accept(s: Snap) {
 export async function pull() {
   if (!cfg || pushing) return;
   try {
-    const v = await call<{ version: number }>('/api/version');
-    if (v.version !== version) accept(await call<Snap>('/api/plan'));
+    const v = await remote.version();
+    if (v.version !== version) accept(await remote.plan());
     set('ok');
   } catch (e) {
     set(navigator.onLine ? 'error' : 'offline', (e as Error).message);
   }
+}
+
+// Retry after an error (e.g. the viewer just approved the connector).
+export async function retry() {
+  if (!cfg) return;
+  set('syncing');
+  if (!synced) {
+    try {
+      accept(await remote.plan());
+      ensureTimezone();
+      set('ok');
+    } catch (e) {
+      set('error', (e as Error).message);
+    }
+  } else await pull();
 }
 
 async function push() {
@@ -112,7 +180,7 @@ async function push() {
   pushing = true;
   set('syncing');
   try {
-    accept(await call<Snap>('/api/sync', { method: 'POST', body: JSON.stringify({ changes }) }));
+    accept(await remote.sync(changes));
     set('ok');
   } catch (e) {
     set(navigator.onLine ? 'error' : 'offline', (e as Error).message);
@@ -207,7 +275,7 @@ if (typeof window !== 'undefined') {
   if (cfg) {
     (async () => {
       try {
-        accept(await call<Snap>('/api/plan'));
+        accept(await remote.plan());
         ensureTimezone();
         set('ok');
       } catch (e) {

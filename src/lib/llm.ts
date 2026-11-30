@@ -47,6 +47,7 @@ export async function streamChat(
   onProgress: OnProgress,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (import.meta.env.VITE_TARGET === 'artifact') return streamClaude(messages, onToken, signal);
   if (settings.provider === 'local') return streamLocal(settings.localModel, messages, onToken, onProgress, signal);
   if (settings.provider === 'anthropic') return streamAnthropic(settings, messages, onToken, signal);
   return streamOpenAI(settings, messages, onToken, signal);
@@ -149,4 +150,30 @@ async function streamOpenAI(s: Settings, messages: ChatMessage[], onToken: OnTok
       /* partial line */
     }
   });
+}
+
+// Inside Claude: answer with the viewer's own Claude subscription (no API key).
+async function streamClaude(messages: ChatMessage[], onToken: OnToken, signal?: AbortSignal) {
+  const { getSample, sampleError } = await import('./claude');
+  const sample = await getSample();
+  if (!sample) throw new Error('Claude is not available in this view.');
+  const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const turns = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+  if (sys && turns.length) turns[0] = { ...turns[0], content: `${sys}\n\n---\n\n${turns[0].content}` };
+  let last = '';
+  try {
+    await sample(turns, {
+      signal,
+      cache: false,
+      onText: ({ text }) => {
+        if (/^Thinking(\.\.\.|…)$/.test(text)) return; // placeholder before the answer starts
+        if (text.startsWith(last)) {
+          onToken(text.slice(last.length));
+          last = text;
+        }
+      },
+    });
+  } catch (e) {
+    throw new Error(sampleError(e));
+  }
 }

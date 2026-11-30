@@ -1,3 +1,4 @@
+import { ask } from './Dialog';
 import { useState } from 'react';
 import { connect, disconnect, getConfig, probe, useSync, type ProbeResult } from '../lib/sync';
 
@@ -101,7 +102,7 @@ export function CloudSettings() {
           <button
             className="link danger"
             onClick={() => {
-              if (confirm('Stop syncing this browser? Your plan stays on the server and in this browser.')) disconnect();
+              ask('Stop syncing this browser? Your plan stays on the server and in this browser.', { okLabel: 'Stop syncing' }).then((ok) => ok && disconnect());
             }}
           >
             Disconnect this browser
@@ -149,7 +150,7 @@ export function CloudSettings() {
                 <button className="btn" onClick={() => finish('download')} disabled={busy}>
                   Use the server’s plan
                 </button>
-                <button className="btn ghost" onClick={() => confirm('Replace the server’s plan with this browser’s?') && finish('upload')} disabled={busy}>
+                <button className="btn ghost" onClick={() => ask('Replace the server’s plan with this browser’s?', { okLabel: 'Replace' }).then((ok) => { if (ok) finish('upload'); })} disabled={busy}>
                   Replace it with this browser’s
                 </button>
               </div>

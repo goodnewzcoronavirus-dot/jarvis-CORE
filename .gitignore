@@ -26,3 +26,4 @@ dist-ssr
 # Cloudflare local dev
 .dev.vars
 .wrangler
+dist-artifact

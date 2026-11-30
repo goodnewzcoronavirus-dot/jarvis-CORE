@@ -662,3 +662,17 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 .choose { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .choose p { margin: 0; font-size: 14px; }
 .nav-item.cloud > .sync-dot { display: inline-block; }
+
+/* In-page dialog (confirm/alert replacement) */
+.modal.dialog { width: min(420px, 100%); gap: 18px; }
+.dialog-msg { margin: 0; font-size: var(--t-md); line-height: 1.5; color: var(--ink); }
+.row-actions.end { justify-content: flex-end; }
+.btn.danger { background: var(--danger); color: #1a0703; }
+.modal-title { margin: 0; font-family: var(--f-display); font-size: var(--t-lg); font-weight: 600; letter-spacing: 0.02em; }
+.sync-dot.inline { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.steps.compact { margin: 0 0 4px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--t-sm); }
+.steps.compact strong { color: var(--ink); font-weight: 500; }
+.tool-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.tool-steps span { font-family: var(--f-mono); font-size: var(--t-xs); color: var(--faint); padding: 2px 8px; border-left: 2px solid var(--accent-dim); }
+.settings .seg { width: fit-content; }
+.settings .file-btn { align-self: flex-start; width: fit-content; }

@@ -48,6 +48,7 @@ export interface Task {
 export interface Prefs {
   dailyCapacity: number; // how many tasks Jarvis plans per day
   timezone?: string; // IANA zone, so the server knows what "today" is
+  calendarUrl?: string; // Apple/iCloud (or any) public calendar link, read by Jarvis Cloud
 }
 
 export interface PlanData {

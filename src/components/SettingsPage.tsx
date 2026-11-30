@@ -1,8 +1,10 @@
+import { ask, tell } from './Dialog';
 import type { Settings, Provider } from '../lib/settings';
 import { LOCAL_MODELS } from '../lib/settings';
 import { hasWebGPU } from '../lib/llm';
 import { exportPlan, importPlan } from '../lib/plan';
 import { CloudSettings } from './CloudSettings';
+import { AppleCalendarCard } from './AppleCalendarCard';
 import { useSync } from '../lib/sync';
 
 interface Props {
@@ -22,6 +24,8 @@ export function SettingsPage({ settings, onChange }: Props) {
       </header>
 
       <CloudSettings />
+
+      <AppleCalendarCard />
 
       <section className="card">
         <h2>Model</h2>
@@ -160,12 +164,12 @@ export function SettingsPage({ settings, onChange }: Props) {
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                if (!confirm('Replace everything in this browser with the backup?')) return;
+                if (!(await ask('Replace everything in this browser with the backup?', { okLabel: 'Replace' }))) return;
                 try {
                   importPlan(await f.text());
-                  alert('Backup imported.');
+                  tell('Backup imported.');
                 } catch (err) {
-                  alert((err as Error).message);
+                  tell((err as Error).message);
                 }
                 e.target.value = '';
               }}

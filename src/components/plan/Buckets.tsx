@@ -1,3 +1,4 @@
+import { ask } from '../Dialog';
 import { useState } from 'react';
 import {
   addBucket,
@@ -137,8 +138,8 @@ function BucketDetail({ bucket, settings, onBack }: { bucket: Bucket; settings: 
         </div>
         <button
           className="link danger"
-          onClick={() => {
-            if (confirm(`Delete "${bucket.name}" and everything in it?`)) {
+          onClick={async () => {
+            if (await ask(`Delete "${bucket.name}" and everything in it?`, { okLabel: 'Delete' })) {
               deleteBucket(bucket.id);
               onBack();
             }
@@ -285,7 +286,7 @@ function GoalCard({ goal, bucket, settings, schedule }: { goal: Goal; bucket: Bu
               <button
                 className="link danger"
                 onClick={() => {
-                  if (confirm(`Delete goal "${goal.title}" and its milestones and tasks?`)) deleteGoal(goal.id);
+                  ask(`Delete goal "${goal.title}" and its milestones and tasks?`, { okLabel: 'Delete' }).then((ok) => ok && deleteGoal(goal.id));
                 }}
               >
                 Delete goal
@@ -333,7 +334,7 @@ function MilestoneBlock({ ms, bucketId, schedule }: { ms: Milestone; bucketId: s
           className="icon-btn"
           title="Delete milestone"
           onClick={() => {
-            if (confirm(`Delete milestone "${ms.title}" and its tasks?`)) deleteMilestone(ms.id);
+            ask(`Delete milestone "${ms.title}" and its tasks?`, { okLabel: 'Delete' }).then((ok) => ok && deleteMilestone(ms.id));
           }}
         >
           ×

@@ -1,3 +1,4 @@
+import { ask } from '../Dialog';
 import { useEffect, useRef, useState } from 'react';
 import { addTask, deleteTask, prettyDate, todayStr, updateTask, usePlan, type Priority, type Task } from '../../lib/plan';
 import type { Planned } from '../../lib/schedule';
@@ -182,7 +183,7 @@ export function TaskRow({ task, planned, showContext = false, showDay = true }: 
           <button
             className="link danger"
             onClick={() => {
-              if (confirm(`Delete "${task.title}"?`)) deleteTask(task.id);
+              ask(`Delete "${task.title}"?`, { okLabel: 'Delete' }).then((ok) => ok && deleteTask(task.id));
             }}
           >
             Delete task

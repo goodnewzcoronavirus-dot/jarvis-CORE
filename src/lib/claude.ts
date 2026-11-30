@@ -1,0 +1,35 @@
+// Bridges to Claude's artifact runtime: `sample` (Claude on the viewer's
+// subscription) and `desktop` (install as a desktop app). All null outside Claude.
+type Use = (name: string) => Promise<unknown>;
+const use: Use | null = (() => {
+  const w = window as unknown as { claude?: { use?: Use } };
+  return w.claude?.use ? (n: string) => w.claude!.use!(n).catch(() => null) : null;
+})();
+
+export interface SampleTool {
+  name: string;
+  description: string;
+  inputSchema?: unknown;
+  execute: (input: Record<string, unknown>) => Promise<unknown> | unknown;
+}
+export type Sample = ((
+  input: string | { role: 'user' | 'assistant'; content: string }[],
+  opts?: { onText?: (e: { text: string; delta: string }) => void; signal?: AbortSignal; tools?: SampleTool[]; modelTier?: 'quick' | 'default' | 'complex'; cache?: false },
+) => Promise<{ text: string; truncated: boolean }>) & { json?: unknown };
+
+let sampleP: Promise<Sample | null> | null = null;
+export const getSample = () => (sampleP ??= use ? (use('sample') as Promise<Sample | null>) : Promise.resolve(null));
+
+interface Desktop {
+  fs?: unknown;
+  install?: { state: () => Promise<string>; request: () => Promise<unknown> };
+}
+let desktopP: Promise<Desktop | null> | null = null;
+export const getDesktop = () => (desktopP ??= use ? (use('desktop') as Promise<Desktop | null>) : Promise.resolve(null));
+
+export function sampleError(e: unknown): string {
+  const err = e as { code?: string; message?: string };
+  if (err?.code === 'not_granted') return 'Claude is not available in this view.';
+  if (err?.code === 'rate_limited') return 'Claude is busy. Try again in a minute.';
+  return err?.message || 'Claude could not answer.';
+}
