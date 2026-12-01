@@ -30,7 +30,7 @@ export interface Triage {
 }
 const TRIAGE_V = 2;
 export interface Handled {
-  state: 'done' | 'drafted' | 'snoozed';
+  state: 'done' | 'drafted' | 'snoozed' | 'noreply';
   at: number;
   day: string; // YYYY-MM-DD it was handled
   link?: string;
@@ -57,13 +57,17 @@ interface State {
 }
 
 const KEY = 'jarvis-inbox';
+const CACHE_V = 2; // bump to drop cached email lists with bad data
 const DEFAULT_PREFS: InboxPrefs = { bedtime: '22:00', remind: true, signature: 'Aryaman Sinha', lookbackDays: 14 };
 const AUTO_SENDER = /(no-?reply|do-?not-?reply|donotreply|notification|notifications|mailer-daemon|newsletter|news@|updates@|digest|marketing|info@|support@|billing|receipts?@|alerts?@|calendar-notification|teamsnap|nextdoor|linkedin|facebookmail|instagram|substack|medium\.com|slack\.com)/i;
 
 function load(): Pick<State, 'triage' | 'handled' | 'prefs' | 'emails' | 'lastLoaded'> {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (raw) return { triage: raw.triage ?? {}, handled: raw.handled ?? {}, prefs: { ...DEFAULT_PREFS, ...(raw.prefs ?? {}) }, emails: raw.emails ?? [], lastLoaded: raw.lastLoaded ?? 0 };
+    if (raw) {
+      const fresh = raw.v === CACHE_V;
+      return { triage: raw.triage ?? {}, handled: raw.handled ?? {}, prefs: { ...DEFAULT_PREFS, ...(raw.prefs ?? {}) }, emails: fresh ? (raw.emails ?? []) : [], lastLoaded: fresh ? (raw.lastLoaded ?? 0) : 0 };
+    }
   } catch {
     /* ignore */
   }
@@ -83,6 +87,7 @@ function save() {
       JSON.stringify({
         triage: prune(state.triage, () => false),
         handled: prune(state.handled, (_, v) => v.at > cutoff),
+        v: CACHE_V,
         prefs: state.prefs,
         emails: state.emails,
         lastLoaded: state.lastLoaded,
@@ -188,37 +193,66 @@ interface GMsg {
   subject?: string;
   snippet?: string;
   date?: string;
+  internalDate?: string;
   labelIds?: string[];
   viewUrl?: string;
+  addressDisplayNames?: { emailAddress: string; displayName: string }[];
+}
+const decode = (s: string) => {
+  const t = document.createElement('textarea');
+  t.innerHTML = s;
+  return t.value;
+};
+// Run async work with a small concurrency limit.
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<(R | null)[]> {
+  const out: (R | null)[] = new Array(items.length).fill(null);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k]).catch(() => null);
+      }
+    }),
+  );
+  return out;
 }
 async function loadGmail(days: number): Promise<Email[]> {
   const r = await call('Gmail', 'search_threads', {
     query: `in:inbox newer_than:${days}d -category:promotions -category:social -category:updates -category:forums`,
     pageSize: 40,
-    view: 'THREAD_VIEW_MINIMAL',
+    view: 'THREAD_VIEW_IDS_ONLY',
   });
-  const data = (r.structuredContent ?? r.payload ?? {}) as { threads?: { id: string; messages?: GMsg[]; viewUrl?: string }[] };
+  const data = (r.structuredContent ?? r.payload ?? {}) as { threads?: { id: string }[] };
+  // Search results have no dates, so read each thread (headers only) for the real times.
+  const threads = await pool(data.threads ?? [], 6, async (t) => {
+    const g = await call('Gmail', 'get_thread', { threadId: t.id, messageFormat: 'MINIMAL' });
+    return { id: t.id, ...((g.structuredContent ?? g.payload ?? {}) as { messages?: GMsg[]; viewUrl?: string }) };
+  });
   const out: Email[] = [];
-  for (const t of data.threads ?? []) {
-    const msgs = (t.messages ?? []).slice().sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
+  for (const t of threads) {
+    if (!t) continue;
+    const time = (m: GMsg) => Number(m.internalDate) || (m.date ? Date.parse(m.date) : 0);
+    const msgs = (t.messages ?? []).slice().sort((a, b) => time(a) - time(b));
     const last = msgs[msgs.length - 1];
-    if (!last) continue;
+    if (!last || !time(last)) continue;
     if (last.labelIds?.includes('SENT')) continue; // you wrote last
     const from = String(last.sender ?? '').toLowerCase();
     if (AUTO_SENDER.test(from)) continue;
-    const first = msgs.find((m) => m.subject) ?? last;
-    const date = last.date ? new Date(last.date).toISOString() : new Date().toISOString();
+    const name = last.addressDisplayNames?.find((a) => a.emailAddress.toLowerCase() === from)?.displayName;
+    const subject = (msgs.find((m) => m.subject)?.subject ?? '').replace(/^\s*((re|fw|fwd)\s*:\s*)+/i, '');
+    const link = last.viewUrl ?? t.viewUrl;
     out.push({
       key: `gmail:${t.id}:${last.id}`,
       source: 'gmail',
       id: last.id,
       threadId: t.id,
       from,
-      fromName: from.split('@')[0],
-      subject: first.subject || '(no subject)',
-      snippet: String(last.snippet ?? '').slice(0, 220),
-      date,
-      link: (last.viewUrl ?? t.viewUrl)?.startsWith('https://') ? (last.viewUrl ?? t.viewUrl) : undefined,
+      fromName: name || from.split('@')[0],
+      subject: decode(subject) || '(no subject)',
+      snippet: decode(String(last.snippet ?? '')).slice(0, 220),
+      date: new Date(time(last)).toISOString(),
+      link: link?.startsWith('https://') ? link : undefined,
     });
   }
   return out;

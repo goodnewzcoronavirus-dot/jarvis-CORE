@@ -21,10 +21,13 @@ const tint = (c: string) => ({ '--c': c }) as CSSProperties;
 const SRC = { outlook: 'Outlook', gmail: 'Gmail' };
 
 function waited(iso: string) {
-  const h = (Date.now() - new Date(iso).getTime()) / 36e5;
-  if (h < 1) return 'just now';
-  if (h < 24) return `${Math.floor(h)}h`;
-  return `${Math.floor(h / 24)}d`;
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return '';
+  const m = ms / 6e4;
+  if (m < 2) return 'just now';
+  if (m < 60) return `${Math.floor(m)}m`;
+  if (m < 1440) return `${Math.floor(m / 60)}h`;
+  return `${Math.floor(m / 1440)}d`;
 }
 
 function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
@@ -96,6 +99,7 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
         ev.preventDefault();
         write();
       } else if (ev.key === 'e') markHandled(e.key, { state: 'done' }), onNext();
+      else if (ev.key === 'n') markHandled(e.key, { state: 'noreply' }), onNext();
       else if (ev.key === 's') markHandled(e.key, { state: 'snoozed', until: addDays(todayStr(), 1) }), onNext();
     };
     window.addEventListener('keydown', onKey);
@@ -143,10 +147,13 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
             <button className="btn" onClick={write}>
               Write reply <kbd>R</kbd>
             </button>
-            <button className="btn ghost" onClick={() => (markHandled(e.key, { state: 'done' }), onNext())} title="Already handled, or no reply needed">
-              Done <kbd>E</kbd>
+            <button className="btn ghost" onClick={() => (markHandled(e.key, { state: 'noreply' }), onNext())} title="This doesn't need a response">
+              No response <kbd>N</kbd>
             </button>
-            <button className="btn ghost" onClick={() => (markHandled(e.key, { state: 'snoozed', until: addDays(todayStr(), 1) }), onNext())}>
+            <button className="btn ghost" onClick={() => (markHandled(e.key, { state: 'done' }), onNext())} title="Already replied somewhere else">
+              Replied <kbd>E</kbd>
+            </button>
+            <button className="btn ghost subtle" onClick={() => (markHandled(e.key, { state: 'snoozed', until: addDays(todayStr(), 1) }), onNext())}>
               Tomorrow <kbd>S</kbd>
             </button>
           </div>
