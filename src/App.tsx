@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadSettings, saveSettings, type Settings } from './lib/settings';
 import * as google from './lib/google';
 import type { Email, CalEvent, GTask } from './lib/google';
@@ -12,7 +12,8 @@ import { CalendarHome } from './components/plan/CalendarHome';
 import { Cursor } from './components/Cursor';
 import { IN_CLAUDE, useSync } from './lib/sync';
 import { DialogHost } from './components/Dialog';
-import { ClaudeChat } from './components/ClaudeChat';
+import { ChatDrawer, ClaudeChat } from './components/ClaudeChat';
+import { setDrawer, toggleDrawer, useChat } from './lib/chatStore';
 import { ClaudeSettings, useInstall } from './components/ClaudeSettings';
 import { useAppleCalendar } from './lib/applecal';
 import { usePlan } from './lib/plan';
@@ -63,6 +64,23 @@ export default function App() {
   const apple = useAppleCalendar(!!plan.prefs.calendarUrl);
   const events = useMemo(() => [...(data.events ?? []), ...apple.events], [data.events, apple.events]);
   const installer = useInstall();
+  const chat = useChat();
+  // Ctrl/⌘ K opens Jarvis chat from anywhere.
+  useEffect(() => {
+    if (!IN_CLAUDE) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (page === 'chat') return;
+        toggleDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [page]);
+  useEffect(() => {
+    if (page === 'chat') setDrawer(false);
+  }, [page]);
 
   const setSettings = (s: Settings) => {
     setSettingsState(s);
@@ -195,7 +213,7 @@ export default function App() {
               setPage('buckets');
             }}
             onOpenBuckets={() => setPage('buckets')}
-            onThink={() => setBridge({ text: '', mode: 'think' })}
+            onThink={() => (IN_CLAUDE ? setDrawer(true) : setBridge({ text: '', mode: 'think' }))}
           />
         )}
         {page === 'settings' && (IN_CLAUDE ? <ClaudeSettings calError={apple.error} /> : <SettingsPage settings={settings} onChange={setSettings} />)}
@@ -215,6 +233,21 @@ export default function App() {
       </nav>
 
       <Cursor />
+      {IN_CLAUDE && page !== 'chat' && (
+        <>
+          {!chat.drawerOpen && page !== 'calendar' && (
+            <button className="ask-fab" onClick={() => setDrawer(true)} aria-label="Ask Jarvis (Ctrl+K)">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 5h12v8H9l-3.5 2.5V13H4z" />
+              </svg>
+              <span>Ask Jarvis</span>
+              <kbd>Ctrl K</kbd>
+              {chat.running && <span className="fab-live" />}
+            </button>
+          )}
+          <ChatDrawer page={NAV.flatMap((g) => g.items).find((n) => n.id === page)?.label ?? page} onExpand={() => setPage('chat')} />
+        </>
+      )}
       <DialogHost />
       {bridge && <Bridge settings={settings} initialText={bridge.text} initialMode={bridge.mode} onClose={() => setBridge(null)} />}
     </div>

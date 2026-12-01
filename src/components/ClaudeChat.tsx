@@ -1,144 +1,109 @@
-// "Ask Jarvis" inside Claude: runs on the viewer's Claude plan (sample) and can
-// use the Jarvis, Outlook and Gmail connectors as tools. No API key, no credits.
+// Jarvis chat UI: the full page (with past chats) and a drawer that opens over any screen.
 import { useEffect, useRef, useState } from 'react';
-import { getSample, sampleError, type SampleTool } from '../lib/claude';
-import { getMcp, mcpMessage, pull } from '../lib/sync';
-import { todayStr } from '../lib/core';
-import { getPlan } from '../lib/plan';
+import { connectedSources, deleteThread, newThread, openThread, retryLast, send, setDrawer, setTier, stop, useChat, type Msg, type Tier } from '../lib/chatStore';
+import { Markdown } from './Markdown';
 
-export const CONNECTOR_TOOLS: Record<string, { tools: string[]; writes: string[] }> = {
-  Jarvis: {
-    tools: ['get_overview', 'get_schedule', 'search_tasks', 'get_task', 'add_tasks', 'update_task', 'complete_task', 'add_goal', 'add_milestone', 'get_calendar_events'],
-    writes: ['add_tasks', 'update_task', 'complete_task', 'add_goal', 'add_milestone'],
-  },
-  'Microsoft 365': { tools: ['outlook_email_search', 'read_resource', 'outlook_create_draft', 'outlook_calendar_search'], writes: [] },
-  Gmail: { tools: ['search_threads', 'get_thread', 'create_draft'], writes: [] },
-};
+const SUGGESTIONS = ['What should I focus on today?', 'Plan my week around my calendar', 'Which emails need a reply?', 'Draft the follow-ups my tasks need'];
+const TIERS: [Tier, string][] = [
+  ['quick', 'Fast'],
+  ['default', 'Balanced'],
+  ['complex', 'Deep'],
+];
 
-const LOOSE = { type: 'object', additionalProperties: true };
-const cap = (v: unknown) => {
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
-  return s && s.length > 14000 ? s.slice(0, 14000) + '…(cut)' : s;
-};
-
-interface Msg {
-  role: 'user' | 'assistant';
-  content: string;
-  steps?: string[];
+function Steps({ steps }: { steps: NonNullable<Msg['steps']> }) {
+  if (!steps.length) return null;
+  return (
+    <ul className="steps-run">
+      {steps.map((s, i) => (
+        <li key={i} className={`st-${s.state}`}>
+          <span className="st-mark" aria-hidden="true" />
+          {s.label}
+          {s.detail && <span className="st-detail">{s.detail}</span>}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
-async function buildTools(onStep: (s: string) => void): Promise<SampleTool[]> {
-  const mcp = (await getMcp()) as unknown as {
-    callTool: (s: string, t: string, i?: unknown, o?: unknown) => Promise<{ payload?: unknown }>;
-    describeTool?: (s: string, t: string) => Promise<{ description: string; inputSchema: unknown }>;
-    listTools?: () => Promise<{ servers: { server: string; tools: { name: string }[] }[] }>;
-  } | null;
-  if (!mcp) return [];
-  const listed = await mcp.listTools?.().catch(() => null);
-  const out: SampleTool[] = [];
-  for (const [server, cfg] of Object.entries(CONNECTOR_TOOLS)) {
-    const entry = listed?.servers.find((s) => s.server === server);
-    if (listed && !entry) continue; // connector not added for this viewer
-    for (const name of cfg.tools) {
-      const d = await mcp.describeTool?.(server, name).catch(() => null);
-      out.push({
-        name: `${server.replace(/\W+/g, '_').toLowerCase()}__${name}`,
-        description: `[${server}] ${d?.description || name.replace(/_/g, ' ')}`.slice(0, 1000),
-        inputSchema: d?.inputSchema ?? LOOSE,
-        execute: async (input) => {
-          onStep(`${server}: ${name.replace(/_/g, ' ')}`);
-          try {
-            const r = await mcp.callTool(server, name, input ?? {}, { cache: false });
-            if (server === 'Jarvis' && cfg.writes.includes(name)) pull();
-            return cap(r.payload ?? r);
-          } catch (e) {
-            throw new Error(mcpMessage(e));
-          }
-        },
-      });
-    }
-  }
-  return out;
+function Message({ m, live, last, page }: { m: Msg; live: boolean; last: boolean; page: string }) {
+  const [copied, setCopied] = useState(false);
+  if (m.role === 'user')
+    return (
+      <div className="msg user">
+        <div className="bubble">{m.content}</div>
+      </div>
+    );
+  return (
+    <div className="msg assistant">
+      <div className="reply">
+        <Steps steps={m.steps ?? []} />
+        {m.content ? <Markdown text={m.content} /> : live && <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
+        {m.error && <p className="reply-error">{m.error}</p>}
+        {!live && (m.content || m.error) && (
+          <div className="reply-actions">
+            {m.content && (
+              <button
+                className="link small"
+                onClick={() => {
+                  navigator.clipboard?.writeText(m.content).then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1200);
+                  });
+                }}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            )}
+            {last && (
+              <button className="link small" onClick={() => retryLast(page)}>
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
-export function ClaudeChat() {
-  const [messages, setMessages] = useState<Msg[]>([]);
+export function ChatView({ page, compact = false, autoFocus = false }: { page: string; compact?: boolean; autoFocus?: boolean }) {
+  const chat = useChat();
+  const thread = chat.threads.find((t) => t.id === chat.activeId);
+  const messages = thread?.messages ?? [];
+  const busy = chat.running !== null;
+  const liveHere = chat.running === thread?.id;
   const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [available, setAvailable] = useState<boolean | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [sources, setSources] = useState<string[] | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const toolsRef = useRef<SampleTool[] | null>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const lastLen = messages[messages.length - 1]?.content.length ?? 0;
 
   useEffect(() => {
-    getSample().then((s) => setAvailable(!!s));
+    connectedSources().then(setSources);
   }, []);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages]);
+    endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages.length, lastLen, chat.activeId]);
+  useEffect(() => {
+    if (autoFocus) boxRef.current?.focus();
+  }, [autoFocus, chat.activeId]);
 
-  const send = async (text = input) => {
-    const q = text.trim();
-    if (!q || busy) return;
-    const sample = await getSample();
-    if (!sample) return setError('Claude is not available in this view.');
+  const submit = (text = input) => {
+    if (!text.trim() || busy) return;
     setInput('');
-    setError('');
-    const history: Msg[] = [...messages, { role: 'user', content: q }];
-    setMessages([...history, { role: 'assistant', content: '', steps: [] }]);
-    setBusy(true);
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    const patchLast = (f: (m: Msg) => Msg) => setMessages((ms) => [...ms.slice(0, -1), f(ms[ms.length - 1])]);
-    try {
-      toolsRef.current ??= await buildTools((s) => patchLast((m) => ({ ...m, steps: [...(m.steps ?? []), s] })));
-      const plan = getPlan();
-      const sys = `You are Jarvis, the user's planning assistant, running inside the Jarvis app. Today is ${todayStr(0, plan.prefs.timezone)} (${plan.prefs.timezone || 'local time'}).
-Use the tools: jarvis__* reads and changes the plan (buckets > goals > milestones > tasks; Jarvis auto-schedules tasks, only set due for real deadlines). jarvis__get_calendar_events reads the Apple calendar. microsoft_365__* is Outlook (school/work email), gmail__* is Gmail.
-Find tasks with search_tasks before changing them. After drafting an email for a task, note it on the task with update_task append_note; complete a task only when it's actually done. Never send email, only create drafts.
-Answer briefly in plain sentences, no em dashes. Say what you changed.`;
-      const turns = history.map((m, i) => ({ role: m.role, content: i === 0 ? `${sys}\n\n---\n\n${m.content}` : m.content || '(no reply)' }));
-      const r = await sample(turns, {
-        signal: ctrl.signal,
-        cache: false,
-        tools: toolsRef.current,
-        onText: ({ text }) => {
-          if (!/^Thinking(\.\.\.|…)$/.test(text)) patchLast((m) => ({ ...m, content: text }));
-        },
-      });
-      patchLast((m) => ({ ...m, content: r.text }));
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') setError(sampleError(e));
-      setMessages((ms) => (ms[ms.length - 1]?.content === '' ? ms.slice(0, -1) : ms));
-    } finally {
-      setBusy(false);
-      abortRef.current = null;
-    }
+    send(text, page);
   };
 
-  const empty = messages.length === 0;
-
   return (
-    <div className="chat">
-      <header className="page-head">
-        <h1>Ask Jarvis</h1>
-        <span className="pill">On your Claude plan</span>
-        {!empty && (
-          <button className="btn small ghost" onClick={() => setMessages([])} disabled={busy}>
-            New chat
-          </button>
-        )}
-      </header>
-
+    <div className={`chatview ${compact ? 'compact' : ''}`}>
       <div className="messages">
-        {empty && (
+        {messages.length === 0 && (
           <div className="empty">
-            <h2>What do you need to get done?</h2>
-            <p>{available === false ? 'Claude is not available in this view. Open Jarvis from claude.ai or the Claude desktop app.' : 'Jarvis can see your plan, your Apple calendar and your inboxes, and can change tasks or draft emails.'}</p>
+            <h2>What should Jarvis do?</h2>
+            <p>{sources === null ? 'Connecting…' : sources.length ? `Jarvis can use ${sources.join(', ')}. It can change tasks and write drafts, never sends.` : 'Allow the connectors when Claude asks, so Jarvis can see your plan and email.'}</p>
             <div className="suggestions">
-              {['What should I focus on today?', 'Which emails need a reply this week?', 'Plan my week around my calendar', 'Draft the follow-ups my tasks need'].map((s) => (
-                <button key={s} className="chip" onClick={() => send(s)}>
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="chip" onClick={() => submit(s)} disabled={busy}>
                   {s}
                 </button>
               ))}
@@ -146,47 +111,128 @@ Answer briefly in plain sentences, no em dashes. Say what you changed.`;
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>
-            {m.steps && m.steps.length > 0 && (
-              <div className="tool-steps">
-                {m.steps.map((s, j) => (
-                  <span key={j}>{s}</span>
-                ))}
-              </div>
-            )}
-            <div className="bubble">{m.content || (busy && i === messages.length - 1 ? '…' : '')}</div>
-          </div>
+          <Message key={i} m={m} live={liveHere && i === messages.length - 1} last={i === messages.length - 1} page={page} />
         ))}
         <div ref={endRef} />
       </div>
 
-      {error && <div className="banner error">{error}</div>}
-
       <div className="composer">
         <div className="input-row">
           <textarea
+            ref={boxRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                send();
+                submit();
               }
             }}
-            placeholder="Ask Jarvis to plan, find, draft…"
+            placeholder={busy && !liveHere ? 'Jarvis is answering in another chat…' : 'Ask Jarvis to plan, find, draft…'}
             rows={1}
           />
-          {busy ? (
-            <button className="btn" onClick={() => abortRef.current?.abort()}>
+          {liveHere ? (
+            <button className="btn ghost" onClick={stop}>
               Stop
             </button>
           ) : (
-            <button className="btn" onClick={() => send()} disabled={!input.trim()}>
+            <button className="btn" onClick={() => submit()} disabled={!input.trim() || busy}>
               Send
             </button>
           )}
         </div>
+        <div className="composer-foot">
+          <div className="seg tiny" role="radiogroup" aria-label="Thinking depth">
+            {TIERS.map(([id, label]) => (
+              <button key={id} className={chat.tier === id ? 'on' : ''} onClick={() => setTier(id)} role="radio" aria-checked={chat.tier === id}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="muted mono">Runs on your Claude plan · Enter to send</span>
+        </div>
       </div>
     </div>
+  );
+}
+
+function ago(ts: number) {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return `${Math.round(m / 60)}h`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function ThreadList() {
+  const chat = useChat();
+  return (
+    <aside className="threads">
+      <button className="btn new-chat" onClick={() => newThread()} disabled={chat.running !== null}>
+        + New chat
+      </button>
+      <ul>
+        {chat.threads
+          .filter((t) => t.messages.length > 0)
+          .map((t) => (
+            <li key={t.id} className={t.id === chat.activeId ? 'on' : ''}>
+              <button className="thread" onClick={() => openThread(t.id)}>
+                <span className="thread-title">{t.title}</span>
+                <span className="thread-time">{chat.running === t.id ? '…' : ago(t.updatedAt)}</span>
+              </button>
+              <button className="thread-x" onClick={() => deleteThread(t.id)} aria-label={`Delete chat ${t.title}`}>
+                ✕
+              </button>
+            </li>
+          ))}
+      </ul>
+    </aside>
+  );
+}
+
+// Full page.
+export function ClaudeChat() {
+  return (
+    <div className="chat-page">
+      <ThreadList />
+      <section className="chat-main">
+        <header className="page-head">
+          <h1>Ask Jarvis</h1>
+        </header>
+        <ChatView page="Ask Jarvis" autoFocus />
+      </section>
+    </div>
+  );
+}
+
+// Drawer over any screen (Ctrl/⌘ K).
+export function ChatDrawer({ page, onExpand }: { page: string; onExpand: () => void }) {
+  const chat = useChat();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && chat.drawerOpen) setDrawer(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chat.drawerOpen]);
+  if (!chat.drawerOpen) return null;
+  return (
+    <aside className="chat-drawer" aria-label="Ask Jarvis">
+      <header>
+        <span className="drawer-title">Ask Jarvis</span>
+        <div className="drawer-actions">
+          <button className="link small" onClick={() => newThread()} disabled={chat.running !== null}>
+            New
+          </button>
+          <button className="link small" onClick={onExpand}>
+            Expand
+          </button>
+          <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Close">
+            ✕
+          </button>
+        </div>
+      </header>
+      <ChatView page={page} compact autoFocus />
+    </aside>
   );
 }

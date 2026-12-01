@@ -294,7 +294,13 @@ function ToDo({ schedule, onOpenTask, onThink }: { schedule: ReturnType<typeof u
       </div>
 
       <button className="btn ghost think-btn" onClick={onThink}>
-        ✦ Plan with AI
+        {import.meta.env.VITE_TARGET === 'artifact' ? (
+          <>
+            ✦ Ask Jarvis <kbd className="kbd-hint">Ctrl K</kbd>
+          </>
+        ) : (
+          '✦ Plan with AI'
+        )}
       </button>
     </aside>
   );
