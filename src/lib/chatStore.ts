@@ -5,6 +5,8 @@ import { getSample, sampleError, type SampleTool } from './claude';
 import { getMcp, mcpMessage, pull } from './sync';
 import { todayStr } from './core';
 import { getPlan } from './plan';
+import { searchEmail } from './emailSearch';
+import { WIDGET_PROMPT, sampleWidgets, widgetTool, type WidgetBlock } from './widgets';
 
 export interface Step {
   label: string;
@@ -15,6 +17,7 @@ export interface Msg {
   role: 'user' | 'assistant';
   content: string;
   steps?: Step[];
+  widgets?: WidgetBlock[];
   error?: string;
 }
 export interface Thread {
@@ -35,7 +38,7 @@ export const CONNECTOR_TOOLS: Record<string, { tools: string[]; writes: string[]
     tools: ['get_overview', 'get_schedule', 'search_tasks', 'get_task', 'add_tasks', 'update_task', 'complete_task', 'add_goal', 'add_milestone', 'get_calendar_events'],
     writes: ['add_tasks', 'update_task', 'complete_task', 'add_goal', 'add_milestone'],
   },
-  'Microsoft 365': { label: 'Outlook', tools: ['outlook_email_search', 'read_resource', 'outlook_create_draft', 'outlook_calendar_search'], writes: [] },
+  'Microsoft 365': { label: 'Outlook', tools: ['outlook_email_search', 'read_resource', 'outlook_create_draft', 'outlook_create_reply_draft', 'outlook_calendar_search'], writes: [] },
   Gmail: { label: 'Gmail', tools: ['search_threads', 'get_thread', 'create_draft'], writes: [] },
 };
 
@@ -53,6 +56,7 @@ const STEP_LABELS: Record<string, string> = {
   outlook_email_search: 'Searching Outlook',
   read_resource: 'Opening an email',
   outlook_create_draft: 'Drafting in Outlook',
+  outlook_create_reply_draft: 'Drafting a reply in Outlook',
   outlook_calendar_search: 'Checking Outlook calendar',
   search_threads: 'Searching Gmail',
   get_thread: 'Opening an email',
@@ -146,7 +150,7 @@ type McpLike = {
 const LOOSE = { type: 'object', additionalProperties: true };
 const cap = (v: unknown) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
-  return s && s.length > 14000 ? s.slice(0, 14000) + '…(cut)' : s;
+  return s && s.length > 9000 ? s.slice(0, 9000) + '…(cut)' : s;
 };
 
 let toolDefs: Promise<{ server: string; name: string; description: string; inputSchema: unknown }[]> | null = null;
@@ -171,35 +175,83 @@ export async function connectedSources(): Promise<string[]> {
   return [...new Set(defs.map((d) => CONNECTOR_TOOLS[d.server].label))];
 }
 
+// Claude allows at most 16 tools per call. Email searches go through one fast
+// search_email tool; rarely used Jarvis writes share one router tool; the rest are direct.
+const REPLACED = ['outlook_email_search', 'search_threads'];
+const ROUTED = ['complete_task', 'add_goal', 'add_milestone'];
 async function buildTools(threadId: string): Promise<SampleTool[]> {
   const mcp = (await getMcp()) as unknown as McpLike | null;
   if (!mcp) return [];
   const defs = await describeAll();
-  return defs.map((d) => ({
-    name: `${d.server.replace(/\W+/g, '_').toLowerCase()}__${d.name}`,
-    description: `[${d.server}] ${d.description}`.slice(0, 1000),
-    inputSchema: d.inputSchema,
-    execute: async (input: Record<string, unknown>) => {
-      const label = STEP_LABELS[d.name] ?? d.name.replace(/_/g, ' ');
-      const detail = typeof input?.query === 'string' ? input.query : typeof input?.title === 'string' ? input.title : undefined;
-      patchLast(threadId, (m) => ({ ...m, steps: [...(m.steps ?? []), { label, state: 'running', detail }] }));
-      const finish = (s: Step['state']) =>
-        patchLast(threadId, (m) => {
-          const steps = [...(m.steps ?? [])];
-          for (let i = steps.length - 1; i >= 0; i--) if (steps[i].label === label && steps[i].state === 'running') { steps[i] = { ...steps[i], state: s }; break; }
-          return { ...m, steps };
-        });
-      try {
-        const r = await mcp.callTool(d.server, d.name, input ?? {}, { cache: false });
-        finish('done');
-        if (CONNECTOR_TOOLS[d.server].writes.includes(d.name)) pull();
-        return cap(r.payload ?? r);
-      } catch (e) {
-        finish('error');
-        throw new Error(mcpMessage(e));
-      }
-    },
-  }));
+  const step = (label: string, detail?: string) => {
+    patchLast(threadId, (m) => ({ ...m, steps: [...(m.steps ?? []), { label, state: 'running', detail }] }));
+    return (s: Step['state']) =>
+      patchLast(threadId, (m) => {
+        const steps = [...(m.steps ?? [])];
+        for (let i = steps.length - 1; i >= 0; i--) if (steps[i].label === label && steps[i].state === 'running') { steps[i] = { ...steps[i], state: s }; break; }
+        return { ...m, steps };
+      });
+  };
+  const run = async (d: (typeof defs)[number], input: Record<string, unknown>) => {
+    const detail = typeof input?.query === 'string' ? input.query : typeof input?.title === 'string' ? input.title : undefined;
+    const finish = step(STEP_LABELS[d.name] ?? d.name.replace(/_/g, ' '), detail);
+    try {
+      const r = await mcp.callTool(d.server, d.name, input ?? {}, { cache: false });
+      finish('done');
+      if (CONNECTOR_TOOLS[d.server].writes.includes(d.name)) pull();
+      return cap(r.payload ?? r);
+    } catch (e) {
+      finish('error');
+      throw new Error(mcpMessage(e));
+    }
+  };
+  const slug = (s: string) => s.replace(/\W+/g, '_').toLowerCase();
+  const out: SampleTool[] = defs
+    .filter((d) => !REPLACED.includes(d.name) && !ROUTED.includes(d.name))
+    .map((d) => ({
+      name: `${slug(d.server)}__${d.name}`,
+      description: `[${d.server}] ${d.description}`.slice(0, 1000),
+      inputSchema: d.inputSchema,
+      execute: (input: Record<string, unknown>) => run(d, input),
+    }));
+  const mailServers = [...new Set(defs.filter((d) => REPLACED.includes(d.name)).map((d) => d.server))];
+  if (mailServers.length)
+    out.unshift({
+      name: 'search_email',
+      description: `Search ${mailServers.map((s) => CONNECTOR_TOOLS[s].label).join(' and ')} at once. Returns a short newest-first list (subject, from, to, date, preview, id) covering mail both from and to the person. Use this first for any email question. Query: a person's name, an email address, or a few keywords.`,
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      execute: async (input: Record<string, unknown>) => {
+        const q = String(input?.query ?? '').trim();
+        const finish = step('Searching email', q);
+        try {
+          const r = await searchEmail(mcp as never, q, mailServers);
+          finish(r.count || !r.errors ? 'done' : 'error');
+          return cap(r);
+        } catch (e) {
+          finish('error');
+          throw new Error(mcpMessage(e));
+        }
+      },
+    });
+  const routed = defs.filter((d) => ROUTED.includes(d.name));
+  if (routed.length)
+    out.push({
+      name: 'jarvis_more',
+      description: `[Jarvis] Less common plan changes. Actions: ${routed.map((d) => d.name).join(', ')}. Pass { action, input }; inputs are under "jarvis_more actions" in the instructions.`,
+      inputSchema: { type: 'object', properties: { action: { type: 'string', enum: routed.map((d) => d.name) }, input: { type: 'object', additionalProperties: true } }, required: ['action', 'input'] },
+      execute: (x: Record<string, unknown>) => {
+        const d = routed.find((s) => s.name === x.action);
+        if (!d) throw new Error(`Unknown action: ${String(x.action)}`);
+        return run(d, (x.input as Record<string, unknown>) ?? {});
+      },
+    });
+  return out;
+}
+
+async function routedActionsPrompt(): Promise<string> {
+  const defs = (await describeAll().catch(() => [])).filter((d) => ROUTED.includes(d.name));
+  if (!defs.length) return '';
+  return '\n\njarvis_more actions:\n' + defs.map((d) => `- ${d.name}: ${d.description.slice(0, 300)} Input: ${JSON.stringify(d.inputSchema).slice(0, 800)}`).join('\n');
 }
 
 function systemPrompt(page: string): string {
@@ -212,6 +264,7 @@ Their buckets: ${plan.buckets.map((b) => b.name).join(', ') || 'none yet'}. Open
 Tools:
 - jarvis__*: their plan (buckets > goals > milestones > tasks). Jarvis auto-schedules tasks; only set "due" for real deadlines, "do_date" only when they want a specific day. Find a task with search_tasks before changing it.
 - jarvis__get_calendar_events: their Apple calendar. Check it before planning specific days.
+- search_email: searches Outlook and Gmail together in one call. Start every email question here. For a person's history, search their name and use the previews; open a message (microsoft_365__read_resource with its uri, gmail__get_thread with its id) only when the preview isn't enough, and at most 3.
 - microsoft_365__*: Outlook (school/work email). gmail__*: Gmail.
 
 Rules:
@@ -219,7 +272,16 @@ Rules:
 - Never send email. Create drafts only, and say where the draft is.
 - After drafting or researching for a task, record it on the task with update_task append_note. Complete a task only when it is actually done.
 - Before deleting or making big changes to the plan, ask first.
-- Reply short and direct, in Markdown. No em dashes. End by saying exactly what you changed, if anything.`;
+- Reply short and direct, in Markdown. No em dashes. End by saying exactly what you changed, if anything.
+
+${WIDGET_PROMPT}`;
+}
+
+// Past widgets go back to the model as compact JSON so follow-ups have context.
+function withWidgets(m: Msg): string {
+  if (!m.widgets?.length) return m.content;
+  const w = m.widgets.map((x) => `${x.type}: ${JSON.stringify(x.props).slice(0, 1500)}`).join('\n');
+  return `${m.content}\n\n[Widgets shown]\n${w}`.trim();
 }
 
 // ---------- sending ----------
@@ -228,6 +290,10 @@ export async function send(text: string, page = 'calendar') {
   if (!q || state.running) return;
   const id = state.activeId && state.threads.some((t) => t.id === state.activeId) ? state.activeId : newThread();
   const thread = state.threads.find((t) => t.id === id)!;
+  if (q === '/widgets') {
+    patchThread(id, (t) => ({ ...t, title: t.messages.length === 0 ? 'Widget gallery' : t.title, updatedAt: Date.now(), messages: [...t.messages, { role: 'user', content: q }, { role: 'assistant', content: 'Widget gallery. Sample data, so you can see every widget.', widgets: sampleWidgets() }] }), true);
+    return;
+  }
   const history: Msg[] = [...thread.messages.filter((m) => !m.error || m.content), { role: 'user', content: q }];
   patchThread(
     id,
@@ -247,9 +313,9 @@ export async function send(text: string, page = 'calendar') {
   try {
     const sample = await getSample();
     if (!sample) throw { code: 'not_granted' };
-    const tools = await buildTools(id);
-    const sys = systemPrompt(page);
-    const turns = history.map((m, i) => ({ role: m.role, content: i === 0 ? `${sys}\n\n---\n\n${m.content}` : m.content || '(no reply)' }));
+    const tools = [widgetTool((w) => patchLast(id, (m) => ({ ...m, widgets: [...(m.widgets ?? []), w] }))), ...(await buildTools(id))].slice(0, 16);
+    const sys = systemPrompt(page) + (await routedActionsPrompt());
+    const turns = history.map((m, i) => ({ role: m.role, content: i === 0 ? `${sys}\n\n---\n\n${m.content}` : withWidgets(m) || '(no reply)' }));
     const r = await sample(turns, {
       signal: ctrl.signal,
       cache: false,

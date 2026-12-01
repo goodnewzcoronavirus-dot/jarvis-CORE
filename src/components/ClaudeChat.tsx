@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { connectedSources, deleteThread, newThread, openThread, retryLast, send, setDrawer, setTier, stop, useChat, type Msg, type Tier } from '../lib/chatStore';
 import { Markdown } from './Markdown';
+import { Widget } from './widgets/Widgets';
 
-const SUGGESTIONS = ['What should I focus on today?', 'Plan my week around my calendar', 'Which emails need a reply?', 'Draft the follow-ups my tasks need'];
+const SUGGESTIONS = ['What should I focus on today?', 'Show my day as a timeline', 'Which emails need a reply?', 'How are my goals going?', '/widgets'];
 const TIERS: [Tier, string][] = [
   ['quick', 'Fast'],
   ['default', 'Balanced'],
@@ -37,9 +38,16 @@ function Message({ m, live, last, page }: { m: Msg; live: boolean; last: boolean
     <div className="msg assistant">
       <div className="reply">
         <Steps steps={m.steps ?? []} />
-        {m.content ? <Markdown text={m.content} /> : live && <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
+        {m.widgets && m.widgets.length > 0 && (
+          <div className="wg-stack">
+            {m.widgets.map((w, k) => (
+              <Widget key={k} w={w} ask={(q) => send(q, page)} />
+            ))}
+          </div>
+        )}
+        {m.content ? <Markdown text={m.content} /> : live && !m.widgets?.length && <span className="typing" aria-label="Thinking"><i /><i /><i /></span>}
         {m.error && <p className="reply-error">{m.error}</p>}
-        {!live && (m.content || m.error) && (
+        {!live && !!(m.content || m.error || m.widgets?.length) && (
           <div className="reply-actions">
             {m.content && (
               <button
@@ -76,7 +84,7 @@ export function ChatView({ page, compact = false, autoFocus = false }: { page: s
   const [sources, setSources] = useState<string[] | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const lastLen = messages[messages.length - 1]?.content.length ?? 0;
+  const lastLen = (messages[messages.length - 1]?.content.length ?? 0) + (messages[messages.length - 1]?.widgets?.length ?? 0) * 100000;
 
   useEffect(() => {
     connectedSources().then(setSources);
