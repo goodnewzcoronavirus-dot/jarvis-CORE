@@ -4,6 +4,19 @@ import { markHandled, readEmail, refreshInbox, saveDraft, setTriage, unhandle, u
 import { addDays } from '../lib/schedule';
 import { todayStr } from '../lib/core';
 import { bedtimeInfo } from '../lib/bedtime';
+import { usePlan } from '../lib/plan';
+import type { CSSProperties } from 'react';
+
+const NEUTRAL = '#5b6f87';
+function useBucketOf() {
+  const plan = usePlan();
+  const inbox = useInbox();
+  return (e: Email) => {
+    const b = plan.buckets.find((x) => x.id === inbox.triage[e.key]?.bucketId);
+    return { id: b?.id ?? '', name: b?.name ?? 'Unsorted', color: b?.color ?? NEUTRAL };
+  };
+}
+const tint = (c: string) => ({ '--c': c }) as CSSProperties;
 
 const SRC = { outlook: 'Outlook', gmail: 'Gmail' };
 
@@ -16,6 +29,8 @@ function waited(iso: string) {
 
 function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
   const inbox = useInbox();
+  const plan = usePlan();
+  const bucket = useBucketOf()(e);
   const t = inbox.triage[e.key];
   const [body, setBody] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ to?: string; subject?: string }>({});
@@ -63,7 +78,7 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
     setErr('');
     try {
       const link = await saveDraft(e, draft, meta.to, meta.subject);
-      markHandled(e.key, { state: 'drafted', link });
+      markHandled(e.key, { state: 'drafted', link, preview: draft.slice(0, 280), to: e.fromName });
       onNext();
     } catch (x) {
       setErr((x as Error).message || 'Could not save the draft.');
@@ -88,10 +103,20 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
   });
 
   return (
-    <article className="mail-detail" key={e.key}>
+    <article className="mail-detail" key={e.key} style={tint(bucket.color)}>
       <header className="mail-head">
         <div className="mail-from">
-          <span className={`src-dot ${e.source}`} />
+          <label className="bucket-pick" title="Which part of your life this belongs to">
+            <span className="bucket-swatch" />
+            <select value={bucket.id} onChange={(x) => setTriage(e.key, { bucketId: x.target.value || undefined })}>
+              <option value="">Unsorted</option>
+              {plan.buckets.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <strong>{e.fromName}</strong>
           <span className="muted">{e.from}</span>
         </div>
@@ -128,12 +153,45 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
         </>
       ) : (
         <div className="reply-box">
-          <div className="label">Your reply {e.source === 'outlook' ? '(saves to Outlook drafts)' : '(saves to Gmail drafts)'}</div>
-          <textarea className="reply-text" value={busy === 'writing' ? 'Writing…' : draft} onChange={(x) => setDraft(x.target.value)} disabled={busy === 'writing'} rows={12} />
+          <div className="letter">
+            <div className="letter-head">
+              <div className="letter-row">
+                <span className="letter-k">To</span>
+                <span>
+                  {e.fromName} <span className="muted">&lt;{(meta.to ?? e.from).match(/[^\s<>"]+@[^\s<>"]+/)?.[0] ?? e.from}&gt;</span>
+                </span>
+              </div>
+              <div className="letter-row">
+                <span className="letter-k">Subject</span>
+                <span>{/^re:/i.test(meta.subject ?? e.subject) ? (meta.subject ?? e.subject) : `Re: ${meta.subject ?? e.subject}`}</span>
+              </div>
+              <div className="letter-row">
+                <span className="letter-k">Via</span>
+                <span className="muted">
+                  {SRC[e.source]} drafts · {bucket.name}
+                </span>
+              </div>
+            </div>
+            {busy === 'writing' ? (
+              <div className="letter-skeleton" aria-label="Writing">
+                <i style={{ width: '38%' }} />
+                <i style={{ width: '92%' }} />
+                <i style={{ width: '86%' }} />
+                <i style={{ width: '64%' }} />
+                <i style={{ width: '30%' }} />
+              </div>
+            ) : (
+              <textarea className="letter-body" value={draft} onChange={(x) => setDraft(x.target.value)} rows={11} spellCheck />
+            )}
+            <div className="letter-foot">
+              <span className="muted small-text">{draft ? `${draft.trim().split(/\s+/).length} words` : ''}</span>
+              <span className="muted small-text">Saved as a draft. Jarvis never sends.</span>
+            </div>
+          </div>
           {err && <p className="danger small-text">{err}</p>}
           <div className="mail-actions">
             <button className="btn" onClick={save} disabled={!draft.trim() || busy !== ''}>
-              {busy === 'saving' ? 'Saving…' : 'Save draft'}
+              {busy === 'saving' ? 'Saving…' : `Save to ${SRC[e.source]}`}
             </button>
             <input className="ask-input" value={ask} onChange={(x) => setAsk(x.target.value)} onKeyDown={(x) => x.key === 'Enter' && write()} placeholder="Change it: shorter, more formal, say no politely…" />
             <button className="btn ghost" onClick={write} disabled={busy !== ''}>
@@ -143,7 +201,6 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
               Back
             </button>
           </div>
-          <p className="muted small-text">Jarvis never sends. Open the draft in {SRC[e.source]} to send it.</p>
         </div>
       )}
     </article>
@@ -152,12 +209,13 @@ function Detail({ e, onNext }: { e: Email; onNext: () => void }) {
 
 export function InboxPage() {
   const inbox = useInbox();
+  const bucketOf = useBucketOf();
   const { needs, skipped, doneToday } = useMemo(() => visibleEmails(inbox), [inbox]);
   const [sel, setSel] = useState('');
   const [showSkipped, setShowSkipped] = useState(false);
   const [now, setNow] = useState(Date.now());
   const recent = Object.entries(inbox.handled)
-    .filter(([, h]) => h.day === todayStr() && h.state === 'drafted' && h.link)
+    .filter(([, h]) => h.day === todayStr() && h.state === 'drafted')
     .map(([k, h]) => ({ e: inbox.emails.find((x) => x.key === k), h }))
     .filter((x) => x.e);
 
@@ -236,17 +294,23 @@ export function InboxPage() {
           <ul>
             {needs.map((e) => {
               const t = inbox.triage[e.key];
+              const b = bucketOf(e);
               return (
                 <li key={e.key}>
-                  <button className={`mail-row ${selected?.key === e.key ? 'on' : ''} ${t?.priority === 'high' ? 'hi' : ''}`} onClick={() => setSel(e.key)}>
-                    <span className={`src-dot ${e.source}`} title={SRC[e.source]} />
+                  <button className={`mail-row ${selected?.key === e.key ? 'on' : ''} ${t?.priority === 'high' ? 'hi' : ''}`} style={tint(b.color)} onClick={() => setSel(e.key)}>
                     <span className="mail-row-main">
                       <span className="mail-row-top">
                         <span className="mail-row-from">{e.fromName}</span>
-                        <span className="mail-row-age">{waited(e.date)}</span>
+                        <span className="mail-row-age" title={new Date(e.date).toLocaleString()}>
+                          {waited(e.date)}
+                        </span>
                       </span>
                       <span className="mail-row-subj">{e.subject}</span>
-                      {t?.why && <span className="mail-row-why">{t.why}</span>}
+                      <span className="mail-row-tags">
+                        <span className="mail-bucket">{b.name}</span>
+                        <span className={`src-tag ${e.source}`}>{SRC[e.source]}</span>
+                        {t?.why && <span className="mail-row-why">{t.why}</span>}
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -256,16 +320,31 @@ export function InboxPage() {
           {recent.length > 0 && (
             <div className="drafted">
               <div className="label">Drafted today · open to send</div>
-              {recent.map(({ e, h }) => (
-                <div key={e!.key} className="drafted-row">
-                  <a href={h.link} target="_blank" rel="noreferrer">
-                    {e!.fromName}: {e!.subject}
-                  </a>
-                  <button className="link small" onClick={() => unhandle(e!.key)}>
-                    Undo
-                  </button>
-                </div>
-              ))}
+              {recent.map(({ e, h }) => {
+                const b = bucketOf(e!);
+                return (
+                  <div key={e!.key} className="draft-card" style={tint(b.color)}>
+                    <div className="draft-card-top">
+                      <span className="draft-to">To {h.to ?? e!.fromName}</span>
+                      <span className="mail-bucket">{b.name}</span>
+                    </div>
+                    <div className="draft-subj">Re: {e!.subject.replace(/^re:\s*/i, '')}</div>
+                    {h.preview && <p className="draft-preview">{h.preview.replace(/\s*\n\s*/g, " ")}</p>}
+                    <div className="draft-actions">
+                      {h.link ? (
+                        <a className="link small" href={h.link} target="_blank" rel="noreferrer">
+                          Open in {SRC[e!.source]} to send ↗
+                        </a>
+                      ) : (
+                        <span className="muted small-text">In your {SRC[e!.source]} drafts</span>
+                      )}
+                      <button className="link small muted-link" onClick={() => unhandle(e!.key)}>
+                        Undo
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
           {skipped.length > 0 && (

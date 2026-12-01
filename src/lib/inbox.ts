@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { getMcp } from './sync';
 import { getSample } from './claude';
 import { todayStr } from './core';
+import { getPlan } from './plan';
 
 export type Source = 'outlook' | 'gmail';
 export interface Email {
@@ -24,13 +25,18 @@ export interface Triage {
   needsReply: boolean;
   priority: 'high' | 'normal';
   why: string;
+  bucketId?: string; // Jarvis bucket this email belongs to
+  v?: number; // triage format version
 }
+const TRIAGE_V = 2;
 export interface Handled {
   state: 'done' | 'drafted' | 'snoozed';
   at: number;
   day: string; // YYYY-MM-DD it was handled
   link?: string;
   until?: string; // snoozed until this day
+  preview?: string; // first lines of the saved draft
+  to?: string;
 }
 export interface InboxPrefs {
   bedtime: string; // HH:MM
@@ -220,7 +226,7 @@ async function loadGmail(days: number): Promise<Email[]> {
 
 // ---------- triage with Claude ----------
 async function triage(emails: Email[]) {
-  const todo = emails.filter((e) => !state.triage[e.key]);
+  const todo = emails.filter((e) => state.triage[e.key]?.v !== TRIAGE_V);
   if (!todo.length) return;
   const sample = await getSample();
   if (!sample) return;
@@ -228,16 +234,19 @@ async function triage(emails: Email[]) {
   try {
     for (let i = 0; i < todo.length; i += 25) {
       const batch = todo.slice(i, i + 25);
-      const list = batch.map((e, j) => `${j}. From: ${e.fromName} <${e.from}> | Subject: ${e.subject} | ${e.snippet}`).join('\n');
+      const list = batch.map((e, j) => `${j}. [${e.source === 'gmail' ? 'Gmail' : 'Outlook'}] From: ${e.fromName} <${e.from}> | Subject: ${e.subject} | ${e.snippet}`).join('\n');
+      const buckets = getPlan().buckets;
+      const bucketList = buckets.map((b) => `"${b.name}"`).join(', ');
       const r = await sample(
         `You triage email for a busy high school student who runs a nonprofit and a startup. For each email below, decide if it needs a personal reply from them (a real person asking, inviting, following up, or waiting on them). Automated mail, receipts, reminders, newsletters, FYIs and mass emails do not.
-Return ONLY a JSON array, one object per email, in order: {"i": number, "reply": true|false, "priority": "high"|"normal", "why": "under 10 words"}. High = time-sensitive, from someone important, or already waiting a while.
+Also file each email under one of their areas of life: ${bucketList || 'none'} (or null if none fits). Their Gmail is their nonprofit account.
+Return ONLY a JSON array, one object per email, in order: {"i": number, "reply": true|false, "priority": "high"|"normal", "why": "under 10 words", "bucket": "exact area name" | null}. High = time-sensitive, from someone important, or already waiting a while.
 
 ${list}`,
         { modelTier: 'quick' },
       );
       const json = r.text.slice(r.text.indexOf('['), r.text.lastIndexOf(']') + 1);
-      let arr: { i: number; reply: boolean; priority?: string; why?: string }[] = [];
+      let arr: { i: number; reply: boolean; priority?: string; why?: string; bucket?: string | null }[] = [];
       try {
         arr = JSON.parse(json);
       } catch {
@@ -246,10 +255,19 @@ ${list}`,
       const next = { ...state.triage };
       for (const a of arr) {
         const e = batch[a.i];
-        if (e) next[e.key] = { needsReply: !!a.reply, priority: a.priority === 'high' ? 'high' : 'normal', why: String(a.why ?? '').slice(0, 80) };
+        const prev = state.triage[e?.key ?? ''];
+        const b = buckets.find((x) => x.name.toLowerCase() === String(a.bucket ?? '').toLowerCase());
+        if (e)
+          next[e.key] = {
+            needsReply: prev?.why === 'You flagged this' ? true : !!a.reply,
+            priority: a.priority === 'high' ? 'high' : 'normal',
+            why: prev?.why === 'You flagged this' ? prev.why : String(a.why ?? '').slice(0, 80),
+            bucketId: prev?.bucketId && prev.v === TRIAGE_V ? prev.bucketId : b?.id,
+            v: TRIAGE_V,
+          };
       }
       // Anything Claude skipped: assume it needs a look.
-      for (const e of batch) next[e.key] ??= { needsReply: true, priority: 'normal', why: '' };
+      for (const e of batch) if (next[e.key]?.v !== TRIAGE_V) next[e.key] = { ...(next[e.key] ?? { needsReply: true, priority: 'normal', why: '' }), v: TRIAGE_V };
       set({ triage: next }, true);
     }
   } finally {
@@ -354,11 +372,7 @@ export function visibleEmails(s: State = state) {
     return false;
   };
   const needs = s.emails.filter((e) => isOpen(e) && (s.triage[e.key]?.needsReply ?? true));
-  needs.sort((a, b) => {
-    const pa = s.triage[a.key]?.priority === 'high' ? 0 : 1;
-    const pb = s.triage[b.key]?.priority === 'high' ? 0 : 1;
-    return pa - pb || a.date.localeCompare(b.date); // oldest first within priority
-  });
+  needs.sort((a, b) => a.date.localeCompare(b.date)); // oldest first: longest waiting at the top
   const skipped = s.emails.filter((e) => isOpen(e) && s.triage[e.key]?.needsReply === false);
   const doneToday = Object.values(s.handled).filter((h) => h.day === today && h.state !== 'snoozed').length;
   return { needs, skipped, doneToday };
