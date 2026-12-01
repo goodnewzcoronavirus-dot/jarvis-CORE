@@ -16,6 +16,9 @@ import { ChatDrawer, ClaudeChat } from './components/ClaudeChat';
 import { setDrawer, toggleDrawer, useChat } from './lib/chatStore';
 import { ClaudeSettings, useInstall } from './components/ClaudeSettings';
 import { useAppleCalendar } from './lib/applecal';
+import { InboxPage } from './components/InboxPage';
+import { useInbox, visibleEmails } from './lib/inbox';
+import { useBedtimeReminder } from './lib/bedtime';
 import { usePlan } from './lib/plan';
 
 export type Page = 'today' | 'buckets' | 'chat' | 'inbox' | 'calendar' | 'settings';
@@ -47,7 +50,7 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
 
 const NAV: { section: string; items: { id: Page; label: string }[] }[] = [
   { section: 'Plan', items: [{ id: 'calendar', label: 'Calendar' }, { id: 'today', label: 'Today' }, { id: 'buckets', label: 'Buckets' }] },
-  { section: 'Assist', items: IN_CLAUDE ? [{ id: 'chat', label: 'Ask Jarvis' }] : [{ id: 'chat', label: 'Chat' }, { id: 'inbox', label: 'Inbox' }] },
+  { section: 'Assist', items: IN_CLAUDE ? [{ id: 'inbox', label: 'Inbox' }, { id: 'chat', label: 'Ask Jarvis' }] : [{ id: 'chat', label: 'Chat' }, { id: 'inbox', label: 'Inbox' }] },
 ];
 
 export default function App() {
@@ -65,6 +68,9 @@ export default function App() {
   const events = useMemo(() => [...(data.events ?? []), ...apple.events], [data.events, apple.events]);
   const installer = useInstall();
   const chat = useChat();
+  const inbox = useInbox();
+  const waiting = IN_CLAUDE ? visibleEmails(inbox).needs.length : 0;
+  const bedtime = useBedtimeReminder(IN_CLAUDE);
   // Ctrl/⌘ K opens Jarvis chat from anywhere.
   useEffect(() => {
     if (!IN_CLAUDE) return;
@@ -134,6 +140,7 @@ export default function App() {
                 <button key={n.id} className={`nav-item ${page === n.id ? 'active' : ''}`} onClick={() => setPage(n.id)} data-tip={n.label}>
                   <Icon name={n.id} />
                   <span>{n.label}</span>
+                  {n.id === 'inbox' && waiting > 0 && <b className="nav-badge">{waiting}</b>}
                 </button>
               ))}
             </div>
@@ -183,6 +190,17 @@ export default function App() {
       </aside>
 
       <main className="main" key={page}>
+        {bedtime.banner && (
+          <div className="banner bed">
+            {bedtime.banner}
+            <button className="link small" onClick={() => (bedtime.dismiss(), setPage('inbox'))}>
+              Open inbox
+            </button>
+            <button className="banner-x" onClick={bedtime.dismiss} aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+        )}
         {error && (
           <div className="banner error">
             {error}
@@ -204,7 +222,7 @@ export default function App() {
         )}
         {page === 'buckets' && <Buckets settings={settings} openId={openBucket} onOpened={() => setOpenBucket('')} />}
         {page === 'chat' && (IN_CLAUDE ? <ClaudeChat /> : <Chat settings={settings} data={data} signedIn={signedIn} onConnect={connect} />)}
-        {page === 'inbox' && <Inbox emails={data.emails} signedIn={signedIn} onConnect={connect} />}
+        {page === 'inbox' && (IN_CLAUDE ? <InboxPage /> : <Inbox emails={data.emails} signedIn={signedIn} onConnect={connect} />)}
         {page === 'calendar' && (
           <CalendarHome
             events={events}

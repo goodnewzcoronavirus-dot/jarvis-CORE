@@ -5,6 +5,46 @@ import { getDesktop } from '../lib/claude';
 import { importPlan, setPrefs, usePlan } from '../lib/plan';
 import { ask, tell } from './Dialog';
 import { AppleCalendarCard } from './AppleCalendarCard';
+import { setInboxPrefs, useInbox } from '../lib/inbox';
+import { notificationState, requestNotifications } from '../lib/bedtime';
+
+function BedtimeCard() {
+  const { prefs } = useInbox();
+  const [notif, setNotif] = useState('unavailable');
+  useEffect(() => {
+    notificationState().then(setNotif);
+  }, []);
+  return (
+    <section className="card">
+      <h2>Bedtime inbox</h2>
+      <p className="muted">Every email that needs a reply should be handled before bed. Jarvis reminds you an hour before and at bedtime.</p>
+      <div className="form-row">
+        <label className="field inline-field">
+          Bedtime
+          <input type="time" value={prefs.bedtime} onChange={(e) => e.target.value && setInboxPrefs({ bedtime: e.target.value })} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={prefs.remind} onChange={(e) => setInboxPrefs({ remind: e.target.checked })} /> Remind me
+        </label>
+      </div>
+      <label className="field">
+        Sign replies as
+        <input value={prefs.signature} onChange={(e) => setInboxPrefs({ signature: e.target.value })} />
+      </label>
+      {notif === 'granted' ? (
+        <p className="muted">Desktop notifications are on.</p>
+      ) : notif === 'prompt' || notif === 'denied' ? (
+        <div className="row-actions">
+          <button className="btn small ghost" onClick={async () => setNotif(await requestNotifications())}>
+            Turn on desktop notifications
+          </button>
+        </div>
+      ) : (
+        <p className="muted">Reminders show inside Jarvis. Install it as an app for real notifications.</p>
+      )}
+    </section>
+  );
+}
 
 export function useInstall() {
   const [state, setState] = useState<'loading' | 'available' | 'installed' | 'none'>('loading');
@@ -73,6 +113,8 @@ export function ClaudeSettings({ calError }: { calError?: string }) {
           <p className="muted">Open this page in the Claude desktop app for Windows or Mac to install Jarvis as its own app.</p>
         )}
       </section>
+
+      <BedtimeCard />
 
       <AppleCalendarCard error={calError} />
 

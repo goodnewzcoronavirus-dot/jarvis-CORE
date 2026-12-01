@@ -763,3 +763,66 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 .kbd-hint { font-family: var(--f-mono); font-size: 11px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 8px; }
 .composer-foot .seg { width: auto; flex-wrap: nowrap; flex-shrink: 0; }
 .chatview.compact .composer-foot .muted { display: none; }
+
+/* ---------- Needs-reply inbox ---------- */
+.inbox-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.inbox-head { display: flex; align-items: center; gap: 28px; padding: 22px 32px 16px; border-bottom: 1px solid var(--line-soft); }
+.inbox-head h1 { margin: 0; font-family: var(--f-display); font-size: var(--t-xxl); font-weight: 600; line-height: 1; }
+.inbox-head p { margin: 6px 0 0; font-size: var(--t-sm); }
+.bed-meter { margin-left: auto; width: 300px; display: flex; flex-direction: column; gap: 6px; }
+.bed-row { display: flex; justify-content: space-between; font-size: var(--t-sm); }
+.bed-label { color: var(--muted); }
+.bed-bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.bed-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.5s var(--ease); }
+.small-text { font-size: var(--t-xs); }
+.src-errors { display: flex; gap: 20px; padding: 8px 32px; font-size: var(--t-sm); color: var(--danger); background: var(--danger-wash); }
+.inbox-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 380px) 1fr; }
+.mail-list { border-right: 1px solid var(--line-soft); overflow-y: auto; padding: 8px 10px 24px; }
+.mail-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mail-row { width: 100%; display: flex; gap: 10px; align-items: flex-start; text-align: left; background: none; border: 0; color: var(--ink); padding: 10px 12px; border-radius: 8px; cursor: pointer; transition: background 0.15s; }
+.mail-row:hover { background: var(--surface); }
+.mail-row.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.mail-row.hi .mail-row-from::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); margin-left: 7px; vertical-align: middle; }
+.mail-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mail-row-top { display: flex; justify-content: space-between; gap: 8px; }
+.mail-row-from { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-row-age { font-family: var(--f-mono); font-size: var(--t-xs); color: var(--faint); flex-shrink: 0; }
+.mail-row-subj { font-size: var(--t-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-row-why { font-size: var(--t-xs); color: var(--faint); }
+.src-dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; margin-top: 6px; }
+.src-dot.outlook { background: var(--now); }
+.src-dot.gmail { background: #e3b94f; }
+.inbox-clear { text-align: center; padding: 48px 16px; color: var(--muted); }
+.inbox-clear .big-num { color: var(--accent); }
+.pad { padding: 16px 12px; }
+.drafted, .skipped { margin-top: 18px; padding: 0 12px; display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); }
+.drafted-row, .skipped-row { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); }
+.drafted-row a { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skipped-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-pane { overflow-y: auto; min-width: 0; }
+.mail-detail { max-width: 820px; padding: 24px 36px 40px; display: flex; flex-direction: column; gap: 18px; animation: fade 0.25s ease-out; }
+.mail-head h2 { margin: 6px 0 8px; font-family: var(--f-display); font-size: var(--t-xl); font-weight: 600; line-height: 1.2; }
+.mail-from { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); }
+.mail-from .src-dot { margin-top: 0; }
+.mail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: var(--t-sm); color: var(--muted); }
+.why { font-size: var(--t-xs); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.why.high { border-color: var(--danger); color: var(--danger); }
+.mail-body { white-space: pre-wrap; line-height: 1.6; color: var(--ink); background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px; padding: 16px 18px; max-height: 46vh; overflow-y: auto; font-size: var(--t-md); }
+.mail-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mail-actions kbd, .btn kbd { font-family: var(--f-mono); font-size: 10px; opacity: 0.6; margin-left: 6px; border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; }
+.ask-input { flex: 1; min-width: 220px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.ask-input:focus { outline: none; border-color: var(--accent-dim); }
+.reply-box { display: flex; flex-direction: column; gap: 10px; }
+.reply-text { width: 100%; padding: 14px 16px; border: 1px solid var(--accent-dim); border-radius: 10px; background: var(--bg); color: var(--ink); line-height: 1.6; font-size: var(--t-md); resize: vertical; }
+.reply-text:focus { outline: none; border-color: var(--accent); }
+.nav-badge { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--danger); color: #1a0703; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; font-family: var(--f-mono); }
+.nav-item { position: relative; }
+.banner.bed { border: 1px solid var(--now); padding-right: 40px; background: rgba(106, 166, 255, 0.1); border-color: var(--now); color: var(--ink); display: flex; gap: 14px; align-items: center; }
+.form-row { display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap; }
+.inline-field input { width: 140px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: var(--t-sm); padding-bottom: 10px; }
+@media (max-width: 900px) {
+  .inbox-body { grid-template-columns: 1fr; }
+  .mail-pane { display: none; }
+  .bed-meter { width: 180px; }
+}

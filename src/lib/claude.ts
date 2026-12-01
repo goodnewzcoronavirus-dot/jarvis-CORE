@@ -33,3 +33,31 @@ export function sampleError(e: unknown): string {
   if (err?.code === 'rate_limited') return 'Claude is busy. Try again in a minute.';
   return err?.message || 'Claude could not answer.';
 }
+
+// Give the installed desktop app its own icon (the Jarvis mark).
+export async function setAppIcon() {
+  const d = (await getDesktop()) as unknown as { fs?: unknown; app?: { dock?: { setIcon: (u: string) => Promise<unknown> } } } | null;
+  if (!d?.app?.dock) return;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#07111e';
+  g.beginPath();
+  g.roundRect(0, 0, 256, 256, 56);
+  g.fill();
+  g.strokeStyle = '#2ec486';
+  g.lineWidth = 18;
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(128, 50);
+  g.lineTo(206, 128);
+  g.lineTo(128, 206);
+  g.lineTo(50, 128);
+  g.closePath();
+  g.stroke();
+  g.fillStyle = '#6aa6ff';
+  g.beginPath();
+  g.arc(128, 128, 18, 0, Math.PI * 2);
+  g.fill();
+  d.app.dock.setIcon(c.toDataURL('image/png')).catch(() => {});
+}
